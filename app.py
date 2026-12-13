@@ -7,9 +7,21 @@ import os
 app = Flask(__name__)
 CORS(app)
 
+COOKIE_PATH = "/etc/secrets/cookies.txt"
+
+def get_base_opts():
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+    }
+    if os.path.exists(COOKIE_PATH):
+        opts["cookiefile"] = COOKIE_PATH
+    return opts
+
 @app.route("/", methods=["GET"])
 def home():
-    return jsonify({"status": "ok", "message": "SnapStream API is live!"})
+    has_cookies = os.path.exists(COOKIE_PATH)
+    return jsonify({"status": "ok", "cookies_loaded": has_cookies})
 
 @app.route("/info", methods=["POST"])
 def get_info():
@@ -19,7 +31,9 @@ def get_info():
         return jsonify({"error": "URL missing"}), 400
 
     try:
-        ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+        ydl_opts = get_base_opts()
+        ydl_opts["skip_download"] = True
+
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
 
@@ -51,7 +65,7 @@ def get_info():
 @app.route("/download", methods=["GET"])
 def download_media():
     url = request.args.get("url", "").strip()
-    mode = request.args.get("mode", "video")   # video ya audio
+    mode = request.args.get("mode", "video")
     quality = request.args.get("quality", "720")
 
     if not url:
@@ -59,24 +73,19 @@ def download_media():
 
     tmpdir = tempfile.mkdtemp()
     try:
+        ydl_opts = get_base_opts()
+        ydl_opts["outtmpl"] = os.path.join(tmpdir, "%(title).50s.%(ext)s")
+
         if mode == "audio":
-            ydl_opts = {
-                "format": "bestaudio/best",
-                "outtmpl": os.path.join(tmpdir, "%(title).50s.%(ext)s"),
-                "postprocessors": [{
-                    "key": "FFmpegExtractAudio",
-                    "preferredcodec": "mp3",
-                    "preferredquality": "192",
-                }],
-                "quiet": True,
-            }
+            ydl_opts["format"] = "bestaudio/best"
+            ydl_opts["postprocessors"] = [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }]
         else:
-            ydl_opts = {
-                "format": f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best",
-                "merge_output_format": "mp4",
-                "outtmpl": os.path.join(tmpdir, "%(title).50s.%(ext)s"),
-                "quiet": True,
-            }
+            ydl_opts["format"] = f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best"
+            ydl_opts["merge_output_format"] = "mp4"
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([url])
