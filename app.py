@@ -2,25 +2,28 @@ from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 import yt_dlp
 import tempfile
+import shutil
 import os
 
 app = Flask(__name__)
 CORS(app)
 
-COOKIE_PATH = "/etc/secrets/cookies.txt"
+SECRET_COOKIE_PATH = "/etc/secrets/cookies.txt"
+WRITABLE_COOKIE_PATH = "/tmp/cookies.txt"
 
 def get_base_opts():
     opts = {
         "quiet": True,
         "no_warnings": True,
     }
-    if os.path.exists(COOKIE_PATH):
-        opts["cookiefile"] = COOKIE_PATH
+    if os.path.exists(SECRET_COOKIE_PATH):
+        shutil.copyfile(SECRET_COOKIE_PATH, WRITABLE_COOKIE_PATH)
+        opts["cookiefile"] = WRITABLE_COOKIE_PATH
     return opts
 
 @app.route("/", methods=["GET"])
 def home():
-    has_cookies = os.path.exists(COOKIE_PATH)
+    has_cookies = os.path.exists(SECRET_COOKIE_PATH)
     return jsonify({"status": "ok", "cookies_loaded": has_cookies})
 
 @app.route("/info", methods=["POST"])
