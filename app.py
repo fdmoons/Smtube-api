@@ -15,11 +15,20 @@ def get_base_opts():
     opts = {
         "quiet": True,
         "no_warnings": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["tv", "web", "mweb"]
+            }
+        },
+        "http_headers": {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        }
     }
     if os.path.exists(SECRET_COOKIE_PATH):
         shutil.copyfile(SECRET_COOKIE_PATH, WRITABLE_COOKIE_PATH)
         opts["cookiefile"] = WRITABLE_COOKIE_PATH
     return opts
+
 
 @app.route("/", methods=["GET"])
 def home():
