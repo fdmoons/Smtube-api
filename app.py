@@ -11,24 +11,44 @@ CORS(app)
 SECRET_COOKIE_PATH = "/etc/secrets/cookies.txt"
 WRITABLE_COOKIE_PATH = "/tmp/cookies.txt"
 
-def get_base_opts():
+def is_youtube(url):
+    return "youtube.com" in url or "youtu.be" in url
+
+def get_base_opts(use_cookies=True, yt_clients=None):
     opts = {
         "quiet": True,
         "no_warnings": True,
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["tv", "web", "mweb"]
-            }
-        },
-        "http_headers": {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        }
     }
-    if os.path.exists(SECRET_COOKIE_PATH):
+    if yt_clients:
+        opts["extractor_args"] = {"youtube": {"player_client": yt_clients}}
+    if use_cookies and os.path.exists(SECRET_COOKIE_PATH):
         shutil.copyfile(SECRET_COOKIE_PATH, WRITABLE_COOKIE_PATH)
         opts["cookiefile"] = WRITABLE_COOKIE_PATH
     return opts
 
+def extract_with_fallback(url, extra_opts=None, download=False):
+    extra_opts = extra_opts or {}
+    if not is_youtube(url):
+        opts = get_base_opts(use_cookies=True)
+        opts.update(extra_opts)
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=download)
+
+    # YouTube ke liye 2 attempts: pehle mobile clients (bina cookies), fir cookies ke saath
+    attempts = [
+        {"use_cookies": False, "yt_clients": ["android_vr", "ios"]},
+        {"use_cookies": True, "yt_clients": ["tv", "web"]},
+    ]
+    last_err = None
+    for cfg in attempts:
+        try:
+            opts = get_base_opts(use_cookies=cfg["use_cookies"], yt_clients=cfg["yt_clients"])
+            opts.update(extra_opts)
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                return ydl.extract_info(url, download=download)
+        except Exception as e:
+            last_err = e
+    raise last_err
 
 @app.route("/", methods=["GET"])
 def home():
@@ -43,11 +63,7 @@ def get_info():
         return jsonify({"error": "URL missing"}), 400
 
     try:
-        ydl_opts = get_base_opts()
-        ydl_opts["skip_download"] = True
-
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = extract_with_fallback(url, {"skip_download": True}, download=False)
 
         formats = []
         seen = set()
@@ -85,22 +101,19 @@ def download_media():
 
     tmpdir = tempfile.mkdtemp()
     try:
-        ydl_opts = get_base_opts()
-        ydl_opts["outtmpl"] = os.path.join(tmpdir, "%(title).50s.%(ext)s")
-
+        extra = {"outtmpl": os.path.join(tmpdir, "%(title).50s.%(ext)s")}
         if mode == "audio":
-            ydl_opts["format"] = "bestaudio/best"
-            ydl_opts["postprocessors"] = [{
+            extra["format"] = "bestaudio/best"
+            extra["postprocessors"] = [{
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": "mp3",
                 "preferredquality": "192",
             }]
         else:
-            ydl_opts["format"] = f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best"
-            ydl_opts["merge_output_format"] = "mp4"
+            extra["format"] = f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best"
+            extra["merge_output_format"] = "mp4"
 
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([url])
+        extract_with_fallback(url, extra, download=True)
 
         files = os.listdir(tmpdir)
         if not files:
